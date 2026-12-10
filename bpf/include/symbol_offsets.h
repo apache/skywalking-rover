@@ -26,6 +26,11 @@ struct openssl_symaddr {
     __u32 fd_offset;
     // read the SSL is server side or not
     __u32 server_offset;
+    // since 3.2 the SSL of SSL_read and SSL_write may be an object of OpenSSL other than a TLS connection (a QUIC
+    // object), which holds neither the BIOs nor the role at the offsets above: when check_ssl_type is set, an SSL whose
+    // type (an int at ssl_type_offset) is that of such an object is not read
+    __u32 check_ssl_type;
+    __u32 ssl_type_offset;
 };
 
 struct {
@@ -37,6 +42,31 @@ struct {
 static __inline struct openssl_symaddr* get_openssl_symaddr(__u32 tgid) {
     struct openssl_symaddr *addr = bpf_map_lookup_elem(&openssl_symaddr_map, &tgid);
     return addr;
+}
+// the types of the SSL objects of OpenSSL (ssl/ssl_local.h, since 3.2): a TLS connection is 0 in every release, the
+// other objects are small values that differ by release (the QUIC ones 1 and 2 up to 3.4, 0x80 to 0x83 since 3.5, and
+// a DTLS listener 1 since 4.1), all of them up to OPENSSL_SSL_TYPE_MAX, as scripts/check/openssl/offsets.sh checks of
+// every release measured. An SSL of another library the process passes to the same probes holds no such value there
+// (that of BoringSSL, linked in Envoy, starts with its method pointer), and is read as it was before the type was read
+#define OPENSSL_SSL_TYPE_SSL_CONNECTION 0
+#define OPENSSL_SSL_TYPE_MAX 0xff
+// whether the SSL is an object of OpenSSL other than a TLS connection (a QUIC object), which holds neither the BIOs nor
+// the role at the offsets of the symaddr: also when its type could not be read
+static __inline bool openssl_is_other_object(struct openssl_symaddr *addr, void *ssl) {
+    if (addr->check_ssl_type == 0) {
+        return false;
+    }
+    __u32 type = OPENSSL_SSL_TYPE_SSL_CONNECTION;
+    if (bpf_probe_read(&type, sizeof(type), ssl + addr->ssl_type_offset) != 0) {
+        return true;
+    }
+    return type != OPENSSL_SSL_TYPE_SSL_CONNECTION && type <= OPENSSL_SSL_TYPE_MAX;
+}
+// whether an OpenSSL call is skipped before anything of it is recorded: its SSL is not a TLS connection (a QUIC object),
+// so neither the call is traced nor the socket calls within it, which would take its data as the data of their socket
+static __inline bool openssl_skip_call(__u32 tgid, void *ssl) {
+    struct openssl_symaddr *addr = get_openssl_symaddr(tgid);
+    return addr != NULL && openssl_is_other_object(addr, ssl);
 }
 // ------------------------------------------ openssl end -------------------------------------------------------
 

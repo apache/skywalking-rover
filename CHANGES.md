@@ -96,6 +96,7 @@ Release Notes.
 * Ignore absent ztunnel principal offsets when decoding full-window identity samples.
 * Bump up `github.com/cilium/ebpf` to `0.22.0` to fix CVE-2026-10722 (integer overflow via `LoadCollectionSpecFromReader`).
 * Bump up `golang.org/x/net` to `0.62.0` to fix GO-2026-6860 and GO-2026-6866 (CVE-2026-78661 and CVE-2026-97045).
+* Fix the TLS data of the processes using OpenSSL 3.1 or newer not being traced (the release was refused as not supported): the offsets the BPF programs read in the OpenSSL objects come from the layouts of every release from 3.0.0 to 4.1.1, of the default builds and of those without the deprecated APIs, measured from their sources (`scripts/check/openssl/offsets.sh`); the release is read from the libcrypto the libssl links with, a 32-bit OpenSSL is refused, a QUIC object passed to `SSL_read`/`SSL_write` is not traced, and the failure of one TLS library no longer skips the registration of the others nor drops the process they registered (nor fails the network profiling task). A TLS registration fails only with the errors of its own probes, not with those another process got on the shared linker; a uprobe that could not be attached is attached again when the process registers again, and an entry uprobe is not attached without its return uprobe.
 
 #### Documentation
 * Add a dead link checker in the CI.

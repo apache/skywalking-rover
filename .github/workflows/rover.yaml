@@ -273,6 +273,25 @@ jobs:
             docker:
               file: c_plus_plus/Dockerfile
               name: test/network-c_plus_plus:test
+          # the C++ service on each layout of the OpenSSL objects since 3.0 (pkg/tools/ssl/openssl.go)
+          - name: C++ Profiling (OpenSSL 3.0, Debian 12)
+            config: c_plus_plus/e2e.yaml
+            docker:
+              file: c_plus_plus/Dockerfile.debian
+              name: test/network-c_plus_plus:test
+              args: --build-arg DEBIAN_RELEASE=bookworm
+          - name: C++ Profiling (OpenSSL 3.3.2)
+            config: c_plus_plus/e2e.yaml
+            docker:
+              # OpenSSL 3.3.2 is the default of the Dockerfile
+              file: c_plus_plus/Dockerfile.openssl
+              name: test/network-c_plus_plus:test
+          - name: C++ Profiling (OpenSSL 3.5, Debian 13)
+            config: c_plus_plus/e2e.yaml
+            docker:
+              file: c_plus_plus/Dockerfile.debian
+              name: test/network-c_plus_plus:test
+              args: --build-arg DEBIAN_RELEASE=trixie
           - name: Nodejs Profiling
             config: nodejs/e2e.yaml
             docker:
@@ -308,7 +327,7 @@ jobs:
         run: echo "${{ matrix.test.env }}"  >> $GITHUB_ENV
       - name: Build test image
         if: matrix.test.docker != null
-        run: docker build -t ${{ matrix.test.docker.name }} -f test/e2e/cases/profiling/task/network/${{ matrix.test.docker.file }} test/e2e/cases/profiling/task/network
+        run: docker build ${{ matrix.test.docker.args }} -t ${{ matrix.test.docker.name }} -f test/e2e/cases/profiling/task/network/${{ matrix.test.docker.file }} test/e2e/cases/profiling/task/network
       - name: Copy SSL Cert to the absolute host path and trust it
         run: |
           cp -r test/e2e/cases/profiling/task/network/base/ssl/ /tmp/ssl_data

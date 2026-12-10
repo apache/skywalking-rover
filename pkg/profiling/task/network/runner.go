@@ -133,6 +133,8 @@ func (r *Runner) Start(ctx context.Context, task *base.ProfilingTask, processes 
 	if err := r.updateTask(task, processes); err != nil {
 		return err
 	}
+	// the TLS registrations above told their errors and kept what registered: the task fails on those of the probes below
+	linkErrors := bpfLoader.ErrorCount()
 
 	// register all handlers
 	r.analyzeContext.RegisterAllHandlers(r.ctx, bpfLoader)
@@ -176,7 +178,7 @@ func (r *Runner) Start(ctx context.Context, task *base.ProfilingTask, processes 
 	bpfLoader.AddLink(link.Kprobe, map[string]*ebpf.Program{"ip_finish_output": bpfLoader.IpFinishOutput})
 	bpfLoader.AddLink(link.Kprobe, map[string]*ebpf.Program{"skb_copy_datagram_iter": bpfLoader.SkbCopyDatagramIter})
 
-	if err := bpfLoader.HasError(); err != nil {
+	if err := bpfLoader.ErrorsSince(linkErrors); err != nil {
 		_ = bpfLoader.Close()
 		return err
 	}

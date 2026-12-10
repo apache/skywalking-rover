@@ -28,7 +28,14 @@ import (
 	"github.com/apache/skywalking-rover/pkg/tools/profiling"
 )
 
+// handler registers a TLS library of the process: false when the process has none, an error when it could not. The
+// errors of the links it made are those the linker got meanwhile, which Execute tells
 type handler func() (bool, error)
+
+type namedHandler struct {
+	name    string
+	handler handler
+}
 
 var log = logger.GetLogger("tools", "ssl")
 
@@ -36,15 +43,14 @@ type Register struct {
 	pid    int
 	linker *btf.Linker
 
-	handlers map[string]handler
+	handlers []namedHandler
 	modules  []*profiling.Module
 }
 
 func NewSSLRegister(pid int, linker *btf.Linker) *Register {
 	return &Register{
-		pid:      pid,
-		linker:   linker,
-		handlers: make(map[string]handler),
+		pid:    pid,
+		linker: linker,
 	}
 }
 
@@ -55,16 +61,34 @@ func (r *Register) Execute() error {
 	}
 	r.modules = modules
 
+	// every handler runs, in the order they were added: the failure of one (an OpenSSL release it does not support)
+	// does not skip the others. A handler fails with its error or with those of the links it made, not with those the
+	// linker shared by the processes got before
 	count := 0
-	for name, h := range r.handlers {
-		b, err := h()
+	var failures []string
+	for _, h := range r.handlers {
+		linkErrors := r.linkErrorCount()
+		b, err := h.handler()
+		if err == nil {
+			err = r.linkErrorsSince(linkErrors)
+		}
 		if err != nil {
-			return fmt.Errorf("register SSL failure, pid: %d, error: %v", r.pid, err)
+			failures = append(failures, fmt.Sprintf("%s: %v", h.name, err))
+			continue
 		}
 		if b {
 			count++
-			log.Debugf("success add register to process, pid: %d, name: %s", r.pid, name)
+			log.Debugf("success add register to process, pid: %d, name: %s", r.pid, h.name)
 		}
+	}
+	if len(failures) > 0 {
+		failure := fmt.Errorf("register SSL failure, pid: %d, error: %s", r.pid, strings.Join(failures, "; "))
+		if count == 0 {
+			return failure
+		}
+		// what registered traces the process: the caller keeps it, rather than dropping it or registering it again
+		log.Warnf("%v, the other TLS libraries of the process are registered", failure)
+		return nil
 	}
 	if count == 0 {
 		log.Debugf("cannot find any SSL register for process: %d", r.pid)
@@ -72,8 +96,22 @@ func (r *Register) Execute() error {
 	return nil
 }
 
+func (r *Register) linkErrorCount() int {
+	if r.linker == nil {
+		return 0
+	}
+	return r.linker.ErrorCount()
+}
+
+func (r *Register) linkErrorsSince(count int) error {
+	if r.linker == nil {
+		return nil
+	}
+	return r.linker.ErrorsSince(count)
+}
+
 func (r *Register) addHandler(name string, h handler) {
-	r.handlers[name] = h
+	r.handlers = append(r.handlers, namedHandler{name: name, handler: h})
 }
 
 func (r *Register) findModules(names ...string) (map[string]*profiling.Module, error) {

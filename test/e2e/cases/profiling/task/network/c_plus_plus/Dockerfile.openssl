@@ -1,0 +1,55 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The service on an OpenSSL release built from its sources, for a release that no distribution image keeps: by default
+# 3.3.2, of the layout of 3.2.0-3.2.3, 3.3.0-3.3.2 and 3.4.0 (pkg/tools/ssl/openssl.go)
+FROM debian:trixie
+
+# the defaults, not build arguments of the matrix: the e2e action names its log directory after the matrix values,
+# which a SHA-256 makes longer than a file name may be
+ARG OPENSSL_VERSION=3.3.2
+ARG OPENSSL_SHA256=2e8a40b01979afe8be0bbfb3de5dc1c6709fedb46d6c89c10da114ab5fc3d281
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends g++ make cmake git ca-certificates curl perl && \
+    rm -rf /var/lib/apt/lists/*
+
+# a default build, as the distributions make it; the service finds it by its RUNPATH
+RUN curl -fsSL -o /tmp/openssl.tar.gz \
+      "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" && \
+    echo "${OPENSSL_SHA256}  /tmp/openssl.tar.gz" | sha256sum -c - && \
+    tar xzf /tmp/openssl.tar.gz -C /tmp && \
+    cd "/tmp/openssl-${OPENSSL_VERSION}" && \
+    ./Configure --prefix=/opt/openssl --libdir=lib shared && \
+    make -s -j"$(nproc)" build_libs && \
+    make -s install_dev && \
+    cd / && rm -rf /tmp/openssl*
+
+WORKDIR /
+COPY c_plus_plus /c_plus_plus
+
+COPY base/ssl /usr/local/share/ca-certificates/ssl
+RUN update-ca-certificates
+
+RUN cd /c_plus_plus/ && \
+    cmake -S . -B build -DOPENSSL_ROOT_DIR=/opt/openssl && \
+    cd build && \
+    make && \
+    cp ./service /
+
+EXPOSE 10443
+
+CMD ["/service"]
