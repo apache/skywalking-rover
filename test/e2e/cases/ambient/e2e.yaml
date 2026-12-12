@@ -106,6 +106,8 @@ setup:
           for: condition=Ready
     - name: Deploy HTTP/2 services (h2c, gRPC, HTTP/2 over TLS through ztunnel)
       command: |
+        # the client opens its long lived connections a fixed delay after it starts, which must find rover tracing
+        bash test/e2e/base/scripts/wait-rover-started.sh
         export IMAGE_NAME=test/access-log-http2:test
         envsubst < test/e2e/cases/access_log_http2/service.yaml | kubectl apply -f -
       wait:

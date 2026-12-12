@@ -85,8 +85,9 @@ spec:
         - name: http2-client
           image: ${IMAGE_NAME}
           imagePullPolicy: IfNotPresent
-          # start-delay: give the rover time to discover the pod before the long lived connections are opened
-          args: ["-mode", "client", "-target", "http2-server", "-interval", "500ms", "-start-delay", "20s"]
+          # start-delay: give the rover time to discover the pod before the long lived connections are opened;
+          # reopen-interval: a connection opened before the rover attached its probes is never parsed, the next ones are
+          args: ["-mode", "client", "-target", "http2-server", "-interval", "500ms", "-start-delay", "20s", "-reopen-interval", "30s"]
 ---
 # the client needs a Service too, otherwise the rover process finder cannot name it
 apiVersion: v1

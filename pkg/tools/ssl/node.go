@@ -62,7 +62,8 @@ func (r *Register) Node(sslSymbolOffsetsMap, nodeTLSSymbolOffsetsMap *ebpf.Map,
 		log.Debugf("read the nodejs version, pid: %d, version: %s", r.pid, v)
 		// openSSL symbol offsets
 		if sslSymbolOffsetsMap != nil {
-			config, err := r.buildOpenSSLSymAddrConfig(libSSLModule.Path)
+			// the OpenSSL Node builds in keeps the deprecated APIs, which its ENGINE support uses
+			config, err := r.buildOpenSSLSymAddrConfig(libSSLModule.Path, true)
 			if err != nil {
 				return false, err
 			}
@@ -88,10 +89,9 @@ func (r *Register) Node(sslSymbolOffsetsMap, nodeTLSSymbolOffsetsMap *ebpf.Map,
 		if e := r.nodeTLSRegisterProbes(v, libSSLLinker, nodeModule, sslNew, tlsWrap, tlsWrapRet); e != nil {
 			return false, e
 		}
-		if e := r.linker.HasError(); e != nil {
-			return false, e
-		}
-		return true, nil
+		// on a shared libssl, the data of the TLS connections is read by the probes of the OpenSSL handler, the probes
+		// here only tell their sockets: Node registers TLS when it attached the probes that read the data
+		return openSSLAttach, nil
 	})
 }
 

@@ -28,6 +28,9 @@ static __always_inline bool openssl_should_trace(__u64 id, void *ssl) {
     // check the socket if server side
     struct openssl_symaddr* addr = get_openssl_symaddr(tgid);
     if (addr != NULL) {
+        if (openssl_is_other_object(addr, ssl)) {
+            return false;
+        }
         int is_server;
         bpf_probe_read(&is_server, sizeof(is_server), ssl + addr->server_offset);
         if (is_server == 1) {

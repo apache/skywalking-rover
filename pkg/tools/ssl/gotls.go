@@ -113,10 +113,6 @@ func (r *Register) GoTLS(symbolAddrMap *ebpf.Map, write, writeRet, read, readRet
 		exeFile := r.linker.OpenUProbeExeFile(pidExeFile)
 		exeFile.AddGoLink(goTLSWriteSymbol, write, writeRet, elfFile)
 		exeFile.AddGoLink(goTLSReadSymbol, read, readRet, elfFile)
-		if e := r.linker.HasError(); e != nil {
-			return false, e
-		}
-
 		return true, nil
 	})
 }

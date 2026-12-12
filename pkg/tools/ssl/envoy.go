@@ -68,9 +68,6 @@ func (r *Register) Envoy(envoySymbolAddrMap *ebpf.Map, sslWrite, sslWriteRet, ss
 		envoy := r.linker.OpenUProbeExeFile(envoyModule.Path)
 		envoy.AddLink("SSL_write", sslWrite, sslWriteRet)
 		envoy.AddLink("SSL_read", sslRead, sslReadRet)
-		if e := r.linker.HasError(); e != nil {
-			return false, e
-		}
 		return true, nil
 	})
 }

@@ -24,6 +24,7 @@
 //
 // `-mode client` keeps long lived connections to the server and calls every endpoint in a loop,
 // so the access log must be parsed from the middle of HPACK-compressed, multiplexed connections.
+// With `-reopen-interval` it opens new ones at that interval.
 package main
 
 import (
@@ -228,31 +229,46 @@ func runServer(p ports) {
 	log.Fatal(server.Serve(listener))
 }
 
-func runClient(target string, p ports, interval, startDelay time.Duration) {
+func runClient(target string, p ports, interval, startDelay, reopenInterval time.Duration) {
 	if startDelay > 0 {
 		// the rover discovers a new process within a few seconds; HTTP/2 connections opened before it is
 		// attached can never be parsed (the HPACK dynamic table is built from the first frames)
 		log.Printf("waiting %s before opening connections", startDelay)
 		time.Sleep(startDelay)
 	}
-	h2cClient := &http.Client{Transport: &http2.Transport{
+	// the calls are bounded as those of gRPC are, so that a stalled one does not hold the connections the client reopens
+	h2cClient := &http.Client{Timeout: 10 * time.Second, Transport: &http2.Transport{
 		AllowHTTP: true,
 		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, network, addr)
 		},
 	}}
-	httpsClient := &http.Client{Transport: &http2.Transport{
+	httpsClient := &http.Client{Timeout: 10 * time.Second, Transport: &http2.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}}, // nolint:gosec
 	}}
-	conn, err := grpc.NewClient(target+":"+p.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{})))
-	if err != nil {
-		log.Fatal(err)
+	newGRPCConn := func() *grpc.ClientConn {
+		conn, err := grpc.NewClient(target+":"+p.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{})))
+		if err != nil {
+			log.Fatal(err)
+		}
+		return conn
 	}
-	defer conn.Close()
+	conn := newGRPCConn()
+	opened := time.Now()
 
 	for i := 0; ; i++ {
+		if reopenInterval > 0 && time.Since(opened) >= reopenInterval {
+			// the connections are idle between the rounds: new ones are opened by the next calls, so the rover
+			// parses them even when it attached its probes after the first ones (whatever the start delay, the
+			// TLS probes of a process are attached after those of the processes discovered before it)
+			h2cClient.CloseIdleConnections()
+			httpsClient.CloseIdleConnections()
+			_ = conn.Close()
+			conn = newGRPCConn()
+			opened = time.Now()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		httpCall(h2cClient, http.MethodGet, "http://"+target+":"+p.h2c+"/h2c/items", nil)
 		httpCall(h2cClient, http.MethodPost, "http://"+target+":"+p.h2c+"/h2c/items", payload)
@@ -320,6 +336,7 @@ func main() {
 	target := flag.String("target", "http2-server", "server host (client mode)")
 	interval := flag.Duration("interval", 200*time.Millisecond, "pause between client rounds")
 	startDelay := flag.Duration("start-delay", 0, "wait before opening the first connection (client mode)")
+	reopenInterval := flag.Duration("reopen-interval", 0, "open new connections at this interval, 0 keeps the first ones (client mode)")
 	var p ports
 	flag.StringVar(&p.h2c, "h2c-port", "8080", "h2c port")
 	flag.StringVar(&p.grpc, "grpc-port", "9090", "gRPC port")
@@ -329,7 +346,7 @@ func main() {
 	case "server":
 		runServer(p)
 	case "client":
-		runClient(*target, p, *interval, *startDelay)
+		runClient(*target, p, *interval, *startDelay, *reopenInterval)
 	default:
 		log.Fatalf("unknown mode %q", *mode)
 	}

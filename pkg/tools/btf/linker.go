@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -465,38 +466,51 @@ func (u *UProbeExeFile) Found() bool {
 	return u.found
 }
 
+// AddLink attaches the return probe of the symbol, then its entry probe: the entry keeps the arguments of a call for
+// its return, so it is not attached when the return probe could not be, as nothing would ever remove what it keeps
 func (u *UProbeExeFile) AddLink(symbol string, enter, exit *ebpf.Program) {
-	u.AddLinkWithType(symbol, true, enter)
-	u.AddLinkWithType(symbol, false, exit)
+	if u.addLinkWithType(symbol, false, exit) {
+		u.addLinkWithType(symbol, true, enter)
+	}
 }
 
 func (u *UProbeExeFile) AddLinkWithSymbols(symbol []string, enter, exit *ebpf.Program) {
 	for _, s := range symbol {
-		u.AddLinkWithType(s, true, enter)
-		u.AddLinkWithType(s, false, exit)
+		u.AddLink(s, enter, exit)
 	}
 }
 
+// AddGoLink attaches the return probes of the symbol, then its entry probe when they all could be, as AddLink does
 func (u *UProbeExeFile) AddGoLink(symbol string, enter, exit *ebpf.Program, elfFile *elf.File) {
-	u.AddGoLinkWithType(symbol, true, enter, elfFile)
-	u.AddGoLinkWithType(symbol, false, exit, elfFile)
+	if u.addGoLinkWithType(symbol, false, exit, elfFile) {
+		u.addLinkWithType(symbol, true, enter)
+	}
 }
 
 func (u *UProbeExeFile) AddLinkWithType(symbol string, enter bool, p *ebpf.Program) {
+	u.addLinkWithType(symbol, enter, p)
+}
+
+// addLinkWithType attaches the probe: true when it is attached (now or before) or there is no program to attach, false
+// when it could not be, its error kept by the linker
+func (u *UProbeExeFile) addLinkWithType(symbol string, enter bool, p *ebpf.Program) bool {
 	if !u.found {
-		return
+		return false
 	}
 	if p == nil {
-		return
+		return true
 	}
 	lk, err := u.addLinkWithType0(symbol, enter, p, 0)
 	if err != nil {
 		u.linker.AppendError(fmt.Errorf("file: %s, symbol: %s, type: %s, error: %v",
 			u.addr, symbol, u.parseEnterOrExitString(enter), err))
-	} else if lk != nil {
+		return false
+	}
+	if lk != nil {
 		log.Debugf("attach to the uprobe, file: %s, symbol: %s, type: %s", u.addr, symbol, u.parseEnterOrExitString(enter))
 		u.linker.addCloser(lk)
 	}
+	return true
 }
 
 // AddEnterLinkReturningCloser attaches the ENTER uprobe like AddLinkWithType but RETURNS the
@@ -529,7 +543,6 @@ func (u *UProbeExeFile) addLinkWithType0(symbol string, enter bool, p *ebpf.Prog
 			u.parseEnterOrExitString(enter))
 		return nil, nil
 	}
-	u.linker.linkedUProbes[uprobeIdentity] = true
 
 	var fun func(symbol string, prog *ebpf.Program, opts *link.UprobeOptions) (link.Link, error)
 	if enter {
@@ -544,26 +557,45 @@ func (u *UProbeExeFile) addLinkWithType0(symbol string, enter bool, p *ebpf.Prog
 			Offset: customizeAddress,
 		}
 	}
-	return fun(symbol, p, opts)
+	lk, err := fun(symbol, p, opts)
+	if err != nil {
+		// not marked: asked again (the process registered again), the uprobe is attached again
+		return nil, err
+	}
+	u.linker.linkedUProbes[uprobeIdentity] = true
+	return lk, nil
 }
 
 func (u *UProbeExeFile) AddGoLinkWithType(symbol string, enter bool, p *ebpf.Program, elfFile *elf.File) {
+	u.addGoLinkWithType(symbol, enter, p, elfFile)
+}
+
+// addGoLinkWithType attaches the probe as addLinkWithType does, the return probe of a Go function as a probe on each
+// of its return instructions: false when one could not be attached
+func (u *UProbeExeFile) addGoLinkWithType(symbol string, enter bool, p *ebpf.Program, elfFile *elf.File) bool {
 	// if is entered type of probe, then same with the other programs
 	if enter {
-		u.AddLinkWithType(symbol, enter, p)
-		return
+		return u.addLinkWithType(symbol, enter, p)
+	}
+	if !u.found {
+		return false
+	}
+	if p == nil {
+		return true
 	}
 
+	// the links attached are closed with the linker, those attached before one failed too
 	links, err := u.addGoExitLink0(symbol, p, elfFile)
+	for _, l := range links {
+		u.linker.addCloser(l)
+	}
 	if err != nil {
 		u.linker.AppendError(fmt.Errorf("file: %s, symbol: %s, type: %s, error: %v",
 			u.addr, symbol, u.parseEnterOrExitString(enter), err))
-	} else {
-		log.Debugf("attach to the go uprobe, file: %s, symbol: %s, type: %s", u.addr, symbol, u.parseEnterOrExitString(enter))
-		for _, l := range links {
-			u.linker.addCloser(l)
-		}
+		return false
 	}
+	log.Debugf("attach to the go uprobe, file: %s, symbol: %s, type: %s", u.addr, symbol, u.parseEnterOrExitString(enter))
+	return true
 }
 
 func (u *UProbeExeFile) addGoExitLink0(symbol string, p *ebpf.Program, elfFile *elf.File) ([]link.Link, error) {
@@ -618,13 +650,16 @@ func (u *UProbeExeFile) addGoExitLink0(symbol string, p *ebpf.Program, elfFile *
 	}
 	log.Debugf("found reuturn addresses of the symbol, symbol: %s, size: %d", symbol, len(addresses))
 
+	// the links attached, also when one failed; none for a return address attached before
 	var result []link.Link
 	for _, address := range addresses {
 		l, err := u.addLinkWithType0(symbol, true, p, address)
 		if err != nil {
-			return nil, err
+			return result, err
 		}
-		result = append(result, l)
+		if l != nil {
+			result = append(result, l)
+		}
 		log.Debugf("attach to the return probe of the go program, symbol: %s, addresses: %d", symbol, address)
 	}
 	return result, nil
@@ -648,6 +683,28 @@ func (m *Linker) HasError() error {
 	m.linkMutex.Lock()
 	defer m.linkMutex.Unlock()
 	return m.errors
+}
+
+// ErrorCount is how many errors the linker holds: ErrorsSince tells those it got after
+func (m *Linker) ErrorCount() int {
+	m.linkMutex.Lock()
+	defer m.linkMutex.Unlock()
+	if errs, ok := m.errors.(*multierror.Error); ok {
+		return len(errs.Errors)
+	}
+	return 0
+}
+
+// ErrorsSince is the error of the errors the linker got after it held count of them, nil when it got none: those of
+// the links made since by whatever shares the linker, not those of the links made before (by an earlier process)
+func (m *Linker) ErrorsSince(count int) error {
+	m.linkMutex.Lock()
+	defer m.linkMutex.Unlock()
+	errs, ok := m.errors.(*multierror.Error)
+	if !ok || len(errs.Errors) <= count {
+		return nil
+	}
+	return &multierror.Error{Errors: slices.Clone(errs.Errors[count:])}
 }
 
 func (m *Linker) Close() error {

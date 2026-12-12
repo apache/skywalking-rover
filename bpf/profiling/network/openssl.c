@@ -74,6 +74,11 @@ int openssl_write(struct pt_regs* ctx) {
     __u32 tgid = id >> 32;
 
     void* ssl = (void*)PT_REGS_PARM1(ctx);
+    if (openssl_skip_call(tgid, ssl)) {
+        // nor does its return probe find the arguments of another call
+        bpf_map_delete_elem(&openssl_sock_data_args, &id);
+        return 0;
+    }
     __u32 fd = get_fd(tgid, false, ssl);
 
     char* buf = (char*)PT_REGS_PARM2(ctx);
@@ -105,6 +110,11 @@ int openssl_read(struct pt_regs* ctx) {
     __u32 tgid = id >> 32;
 
     void* ssl = (void*)PT_REGS_PARM1(ctx);
+    if (openssl_skip_call(tgid, ssl)) {
+        // nor does its return probe find the arguments of another call
+        bpf_map_delete_elem(&openssl_sock_data_args, &id);
+        return 0;
+    }
     __u32 fd = get_fd(tgid, true, ssl);
 
     char* buf = (char*)PT_REGS_PARM2(ctx);
