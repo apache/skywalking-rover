@@ -85,6 +85,8 @@ type Linker struct {
 
 	linkedUProbes map[string]bool
 	linkMutex     sync.Mutex
+	// uprobePool shares the uprobes with the other linkers of the pool, nil when the linker owns its uprobes
+	uprobePool *UProbePool
 
 	// queueReader is how the rings of the event queues are read, see SetEventQueueReaderOptions
 	queueReader EventQueueReaderOptions
@@ -127,6 +129,7 @@ func NewLinker() *Linker {
 
 type UProbeExeFile struct {
 	addr     string
+	file     uprobeFile
 	found    bool
 	linker   *Linker
 	realFile *link.Executable
@@ -454,6 +457,7 @@ func (m *Linker) OpenUProbeExeFile(path string) *UProbeExeFile {
 	return &UProbeExeFile{
 		found:    true,
 		addr:     path,
+		file:     identifyUProbeFile(path),
 		linker:   m,
 		realFile: executable,
 	}
@@ -533,7 +537,7 @@ func (u *UProbeExeFile) AddEnterLinkReturningCloser(symbol string, p *ebpf.Progr
 	return lk, nil
 }
 
-func (u *UProbeExeFile) addLinkWithType0(symbol string, enter bool, p *ebpf.Program, customizeAddress uint64) (link.Link, error) {
+func (u *UProbeExeFile) addLinkWithType0(symbol string, enter bool, p *ebpf.Program, customizeAddress uint64) (io.Closer, error) {
 	u.linker.linkMutex.Lock()
 	defer u.linker.linkMutex.Unlock()
 	// check already linked
@@ -557,7 +561,16 @@ func (u *UProbeExeFile) addLinkWithType0(symbol string, enter bool, p *ebpf.Prog
 			Offset: customizeAddress,
 		}
 	}
-	lk, err := fun(symbol, p, opts)
+	attach := func() (io.Closer, error) {
+		return fun(symbol, p, opts)
+	}
+	var lk io.Closer
+	var err error
+	if pool := u.linker.uprobePool; pool != nil {
+		lk, err = pool.acquire(uprobeKey{file: u.file, symbol: symbol, enter: enter, address: customizeAddress, program: p}, attach)
+	} else {
+		lk, err = attach()
+	}
 	if err != nil {
 		// not marked: asked again (the process registered again), the uprobe is attached again
 		return nil, err
@@ -598,7 +611,7 @@ func (u *UProbeExeFile) addGoLinkWithType(symbol string, enter bool, p *ebpf.Pro
 	return true
 }
 
-func (u *UProbeExeFile) addGoExitLink0(symbol string, p *ebpf.Program, elfFile *elf.File) ([]link.Link, error) {
+func (u *UProbeExeFile) addGoExitLink0(symbol string, p *ebpf.Program, elfFile *elf.File) ([]io.Closer, error) {
 	// find the symbol
 	targetSymbol := elfFile.FindSymbol(symbol)
 	if targetSymbol == nil {
@@ -651,7 +664,7 @@ func (u *UProbeExeFile) addGoExitLink0(symbol string, p *ebpf.Program, elfFile *
 	log.Debugf("found reuturn addresses of the symbol, symbol: %s, size: %d", symbol, len(addresses))
 
 	// the links attached, also when one failed; none for a return address attached before
-	var result []link.Link
+	var result []io.Closer
 	for _, address := range addresses {
 		l, err := u.addLinkWithType0(symbol, true, p, address)
 		if err != nil {
