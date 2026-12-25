@@ -57,6 +57,10 @@ func newRecordedTLSCollector(r *tlsRecorder) *TLSCollector {
 		r.done = append(r.done, fmt.Sprintf("forget %d", pid))
 	}
 	c.container = func(int32) string { return "container" }
+	// 0 is a process whose files cannot be read
+	if r.mapped == 0 {
+		r.mapped = 1
+	}
 	c.mapped = func(int32) uint64 { return r.mapped }
 	c.after = func(delay time.Duration, f func()) {
 		r.delays = append(r.delays, delay)
@@ -92,18 +96,47 @@ func TestTLSProcessesAreHandledInOrder(t *testing.T) {
 	assert.Empty(t, c.processes)
 }
 
-func TestTLSProcessThatFailedRegistersAgain(t *testing.T) {
-	r := &tlsRecorder{failure: fmt.Errorf("the process is starting")}
+func TestTLSProcessThatFailedIsKeptInItsContainer(t *testing.T) {
+	r := &tlsRecorder{failure: fmt.Errorf("the program has no debug information")}
 	c := newRecordedTLSCollector(r)
 	c.OnNewProcessMonitoring(1)
 	c.handled()
 	assert.Equal(t, []string{"register 1", "forget 1"}, r.done)
-	assert.Empty(t, c.processes, "not kept")
-	assert.Empty(t, r.retries)
+	assert.Len(t, c.processes, 1, "kept: it holds the uprobes of its container")
 
+	// reported again, and looked at again while it maps the same files: the failure is not repeated
 	c.OnNewProcessMonitoring(1)
+	r.retries[0]()
+	c.handled()
+	assert.Equal(t, []string{"register 1", "forget 1"}, r.done)
+
+	// it runs another program, one that registers
+	r.mapped++
+	r.failure, r.found = nil, true
+	r.retries[1]()
+	c.handled()
+	assert.Equal(t, []string{"register 1", "forget 1", "register 1"}, r.done)
+	assert.Len(t, r.retries, 2, "registered: not looked at again")
+
+	c.OnProcessRemoved(1)
 	c.handled()
 	assert.Equal(t, []string{"register 1", "forget 1", "register 1", "forget 1"}, r.done)
+	assert.Empty(t, c.processes)
+}
+
+func TestTLSProcessThatIsGoneDoesNotRegisterAgain(t *testing.T) {
+	r := &tlsRecorder{}
+	c := newRecordedTLSCollector(r)
+	c.OnNewProcessMonitoring(1)
+	c.handled()
+	assert.Equal(t, []string{"register 1"}, r.done)
+
+	// the files it maps cannot be read: it is gone, a registration would only fail until it is removed
+	r.mapped = 0
+	r.retries[0]()
+	c.handled()
+	assert.Equal(t, []string{"register 1"}, r.done)
+	assert.Len(t, r.retries, 2, "still looked at: only its removal tells that it is gone")
 }
 
 func TestTLSLibraryLoadedAfterTheRegistrationIsRegistered(t *testing.T) {

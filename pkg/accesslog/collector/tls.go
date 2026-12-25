@@ -41,14 +41,15 @@ var tlsLog = logger.GetLogger("access_log", "collector", "tls")
 
 var tlsCollectInstance = NewTLSCollector()
 
-// tlsRetryDelays are when a process in which no TLS library was found is looked at again, each after the one before:
-// it may load the library later, or be the script that starts the server with an exec. It registers again when the
-// files it maps have changed.
+// tlsRetryDelays are when a process in which no TLS library was found, or that failed to register, is looked at again,
+// each after the one before: it may load the library later, or be the script that starts the server with an exec. It
+// registers again when the files it maps have changed.
 var tlsRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
 
 // TLSCollector attaches the uprobes that read the TLS data of the monitored processes. A process holds them with a
-// linker of its own, closed when the process is removed. The processes of a container hold them together: a uprobe
-// stays until the last of them is removed, so the next process of the container is traced before it registers.
+// linker of its own, closed when the process is removed. The processes of a container hold them together, those
+// without TLS library and those that failed to register too: a uprobe stays until the last of them is removed, so the
+// next process of the container is traced before it registers.
 type TLSCollector struct {
 	context *common.AccessLogContext
 	uprobes *btf.UProbePool
@@ -158,17 +159,17 @@ func (c *TLSCollector) registerProcess(pid int32, process *tlsProcess) {
 	found, err := c.register(pid, process.linker)
 	if err != nil {
 		tlsLog.Errorf("register TLS failure, pid: %d, error: %v", pid, err)
-		// not kept, so that it registers again when it is reported again
-		c.removeProcess(pid)
-		return
+		// kept in its container, without the offsets it may have set: it is looked at again as one without a library
+		c.forget(pid)
 	}
-	if !found {
+	if err != nil || !found {
 		c.registerLater(pid, process)
 	}
 }
 
-// registerLater looks again, a few times, at a process in which no TLS library was found. Registering reads the
-// symbols of every file the process maps, so it only does when those files have changed.
+// registerLater looks again, a few times, at a process in which no TLS library was found, or that failed to register.
+// Registering reads the symbols of every file the process maps, so it only does when those files have changed: a
+// failure that lasts is not repeated. Nor is the one of a process that is gone, which is removed soon.
 func (c *TLSCollector) registerLater(pid int32, process *tlsProcess) {
 	if process.retries == len(tlsRetryDelays) {
 		return
@@ -177,14 +178,15 @@ func (c *TLSCollector) registerLater(pid int32, process *tlsProcess) {
 	process.retries++
 	c.after(delay, func() {
 		c.enqueue(func() {
-			switch {
-			case c.processes[pid] != process:
+			if c.processes[pid] != process {
 				// removed meanwhile, and not the next process with its pid
-			case c.mapped(pid) != process.mapped:
-				c.registerProcess(pid, process)
-			default:
-				c.registerLater(pid, process)
+				return
 			}
+			if mapped := c.mapped(pid); mapped != 0 && mapped != process.mapped {
+				c.registerProcess(pid, process)
+				return
+			}
+			c.registerLater(pid, process)
 		})
 	})
 }
