@@ -19,26 +19,42 @@ package btf
 
 import (
 	"io"
-	"os"
+	"slices"
 	"sync"
-	"syscall"
 
 	"github.com/cilium/ebpf"
+	"github.com/hashicorp/go-multierror"
+	"golang.org/x/sys/unix"
 )
 
 // UProbePool shares the uprobes of the linkers it creates. The kernel attaches a uprobe to a file, not to a process: it
 // fires in every process that maps the file. So the processes that load the same library need one uprobe per function,
-// and a second one only runs the BPF program twice per call. A linker of the pool holds a reference to the uprobes it
-// asked for, and a uprobe is detached when the last linker holding it is closed.
+// and a second one only runs the BPF program twice per call.
+//
+// The linkers of a group hold their uprobes together: what one of them asked for stays attached until the last of them
+// is closed. A process that maps the file is then traced by the uprobes of its group before its own linker asked for
+// them, and when it never does.
 type UProbePool struct {
 	mutex  sync.Mutex
 	probes map[uprobeKey]*pooledUProbe
+	groups map[string]*uprobeGroup
+}
+
+type uprobeGroup struct {
+	pool    *UProbePool
+	name    string
+	linkers int
+	// held are the uprobes the linkers asked for, each once, in that order
+	held []uprobeKey
 }
 
 // uprobeFile is the identity of a file. The path is not one: the same library is /proc/<pid>/root/... of every process
-// that loads it. The inode cannot be reused while a uprobe is attached, the uprobe holds it.
+// that loads it. The inode cannot be reused while a uprobe is attached, the uprobe holds it. The change time tells the
+// copy overlayfs makes of a file that is modified (a chown is enough): it keeps the device and the inode number, but
+// it is another inode to the kernel, without the uprobes of the first.
 type uprobeFile struct {
 	dev, ino uint64
+	ctime    unix.Timespec
 	// path is only set when the file could not be identified, such a file is not shared
 	path string
 }
@@ -52,82 +68,89 @@ type uprobeKey struct {
 }
 
 type pooledUProbe struct {
-	link       io.Closer
-	references int
+	link io.Closer
+	// groups is how many groups hold it
+	groups int
 }
 
 func NewUProbePool() *UProbePool {
-	return &UProbePool{probes: make(map[uprobeKey]*pooledUProbe)}
+	return &UProbePool{probes: make(map[uprobeKey]*pooledUProbe), groups: make(map[string]*uprobeGroup)}
 }
 
-// NewLinker creates a linker whose uprobes are shared with the other linkers of the pool
-func (p *UProbePool) NewLinker() *Linker {
+// NewLinker creates a linker that holds its uprobes with the other linkers of the group, such as those of the
+// processes of a container. The uprobes are shared between the groups: one is attached when the first group asks for
+// it, and detached when the last group holding it has no linker left.
+func (p *UProbePool) NewLinker(group string) *Linker {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	g := p.groups[group]
+	if g == nil {
+		g = &uprobeGroup{pool: p, name: group}
+		p.groups[group] = g
+	}
+	g.linkers++
 	linker := NewLinker()
-	linker.uprobePool = p
+	linker.uprobeGroup = g
 	return linker
 }
 
-// Size is how many uprobes are attached
-func (p *UProbePool) Size() int {
+// acquire has the group hold the uprobe, attached when no group holds it yet
+func (g *uprobeGroup) acquire(key *uprobeKey, attach func() (io.Closer, error)) error {
+	p := g.pool
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
-	return len(p.probes)
-}
-
-// acquire gives a reference to the uprobe, attached when no linker holds it yet. Closing the reference releases it.
-func (p *UProbePool) acquire(key uprobeKey, attach func() (io.Closer, error)) (io.Closer, error) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	probe := p.probes[key]
+	// a group holds the few uprobes of the TLS libraries of a container
+	if slices.Contains(g.held, *key) {
+		return nil
+	}
+	probe := p.probes[*key]
 	if probe == nil {
 		lk, err := attach()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		probe = &pooledUProbe{link: lk}
-		p.probes[key] = probe
+		p.probes[*key] = probe
 	}
-	probe.references++
-	return &uprobeReference{pool: p, key: key, probe: probe}, nil
+	probe.groups++
+	g.held = append(g.held, *key)
+	return nil
 }
 
-func (p *UProbePool) release(key uprobeKey, probe *pooledUProbe) error {
+// leave is called once by every linker of the group: the last one releases the uprobes of the group
+func (g *uprobeGroup) leave() error {
+	p := g.pool
 	p.mutex.Lock()
-	probe.references--
-	last := probe.references == 0
-	if last {
-		delete(p.probes, key)
+	g.linkers--
+	var detached []io.Closer
+	if g.linkers == 0 {
+		delete(p.groups, g.name)
+		// the last asked for first, as Linker.Close does: an entry uprobe before the return uprobe of its function
+		for _, key := range slices.Backward(g.held) {
+			probe := p.probes[key]
+			probe.groups--
+			if probe.groups == 0 {
+				delete(p.probes, key)
+				detached = append(detached, probe.link)
+			}
+		}
+		g.held = nil
 	}
 	p.mutex.Unlock()
-	if !last {
-		return nil
+	// detached without the lock, as it waits for the kernel: a group asking for the uprobe meanwhile attaches its own
+	var err error
+	for _, lk := range detached {
+		if e := lk.Close(); e != nil {
+			err = multierror.Append(err, e)
+		}
 	}
-	// detached without the lock, as it waits for the kernel: a linker asking for the uprobe meanwhile attaches its own
-	return probe.link.Close()
-}
-
-type uprobeReference struct {
-	pool  *UProbePool
-	key   uprobeKey
-	probe *pooledUProbe
-	once  sync.Once
-}
-
-func (r *uprobeReference) Close() (err error) {
-	r.once.Do(func() {
-		err = r.pool.release(r.key, r.probe)
-	})
 	return err
 }
 
 func identifyUProbeFile(path string) uprobeFile {
-	stat, err := os.Stat(path)
-	if err != nil {
+	var stat unix.Stat_t
+	if err := unix.Stat(path, &stat); err != nil {
 		return uprobeFile{path: path}
 	}
-	sys, ok := stat.Sys().(*syscall.Stat_t)
-	if !ok {
-		return uprobeFile{path: path}
-	}
-	return uprobeFile{dev: uint64(sys.Dev), ino: sys.Ino} //nolint:unconvert // Dev is not an uint64 on every platform
+	return uprobeFile{dev: uint64(stat.Dev), ino: stat.Ino, ctime: stat.Ctim} //nolint:unconvert // Dev is not an uint64 on every platform
 }
