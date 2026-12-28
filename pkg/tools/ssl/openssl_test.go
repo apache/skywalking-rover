@@ -287,6 +287,18 @@ func TestExecuteKeepsWhatRegistered(t *testing.T) {
 
 	// the process is traced by what registered: the caller keeps it, the failures are logged
 	assert.NoError(t, register.Execute())
+	assert.Equal(t, 1, register.Registered())
+}
+
+func TestExecuteTellsAProcessWithoutTLSLibrary(t *testing.T) {
+	register := NewSSLRegister(os.Getpid(), nil)
+	register.addHandler("openssl", func() (bool, error) {
+		return false, nil
+	})
+
+	// not an error, but nothing traces the process: the caller may register it again later
+	assert.NoError(t, register.Execute())
+	assert.Equal(t, 0, register.Registered())
 }
 
 func TestExecuteTellsTheLinkErrorsOfEachHandler(t *testing.T) {

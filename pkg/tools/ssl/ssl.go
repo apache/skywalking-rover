@@ -45,6 +45,8 @@ type Register struct {
 
 	handlers []namedHandler
 	modules  []*profiling.Module
+	// registered is how many TLS libraries the last Execute registered
+	registered int
 }
 
 func NewSSLRegister(pid int, linker *btf.Linker) *Register {
@@ -65,6 +67,7 @@ func (r *Register) Execute() error {
 	// does not skip the others. A handler fails with its error or with those of the links it made, not with those the
 	// linker shared by the processes got before
 	count := 0
+	defer func() { r.registered = count }()
 	var failures []string
 	for _, h := range r.handlers {
 		linkErrors := r.linkErrorCount()
@@ -94,6 +97,12 @@ func (r *Register) Execute() error {
 		log.Debugf("cannot find any SSL register for process: %d", r.pid)
 	}
 	return nil
+}
+
+// Registered is how many TLS libraries Execute registered. None, without an error, is a process that has no TLS
+// library, or not yet: it may load one later, or be the script that starts the server with an exec.
+func (r *Register) Registered() int {
+	return r.registered
 }
 
 func (r *Register) linkErrorCount() int {

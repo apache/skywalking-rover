@@ -85,6 +85,8 @@ type Linker struct {
 
 	linkedUProbes map[string]bool
 	linkMutex     sync.Mutex
+	// uprobeGroup holds the uprobes with the other linkers of the group (UProbePool), nil when the linker owns them
+	uprobeGroup *uprobeGroup
 
 	// queueReader is how the rings of the event queues are read, see SetEventQueueReaderOptions
 	queueReader EventQueueReaderOptions
@@ -127,6 +129,7 @@ func NewLinker() *Linker {
 
 type UProbeExeFile struct {
 	addr     string
+	file     uprobeFile
 	found    bool
 	linker   *Linker
 	realFile *link.Executable
@@ -451,12 +454,16 @@ func (m *Linker) OpenUProbeExeFile(path string) *UProbeExeFile {
 		}
 	}
 
-	return &UProbeExeFile{
+	file := &UProbeExeFile{
 		found:    true,
 		addr:     path,
 		linker:   m,
 		realFile: executable,
 	}
+	if m.uprobeGroup != nil {
+		file.file = identifyUProbeFile(path)
+	}
+	return file
 }
 
 // Found reports whether the executable was opened successfully. When it is false the AddLink*
@@ -518,7 +525,8 @@ func (u *UProbeExeFile) addLinkWithType(symbol string, enter bool, p *ebpf.Progr
 // owns its lifetime and can detach THIS uprobe on its own(e.g. the ztunnel identity probe when it
 // proves the offsets are unavailable) without tearing down the whole loader. Because the link is
 // not in the shared closers, the caller is responsible for closing it. Returns (nil, nil) when the
-// executable was not opened or the program is nil.
+// executable was not opened or the program is nil, and for a linker of a UProbePool, whose group
+// holds the uprobe.
 func (u *UProbeExeFile) AddEnterLinkReturningCloser(symbol string, p *ebpf.Program) (io.Closer, error) {
 	if !u.found || p == nil {
 		return nil, nil
@@ -557,7 +565,15 @@ func (u *UProbeExeFile) addLinkWithType0(symbol string, enter bool, p *ebpf.Prog
 			Offset: customizeAddress,
 		}
 	}
-	lk, err := fun(symbol, p, opts)
+	var lk link.Link
+	var err error
+	if group := u.linker.uprobeGroup; group != nil {
+		// held by the group, which closes it: the linker gets no link
+		err = group.acquire(&uprobeKey{file: u.file, symbol: symbol, enter: enter, address: customizeAddress, program: p},
+			func() (io.Closer, error) { return fun(symbol, p, opts) })
+	} else {
+		lk, err = fun(symbol, p, opts)
+	}
 	if err != nil {
 		// not marked: asked again (the process registered again), the uprobe is attached again
 		return nil, err
@@ -707,14 +723,21 @@ func (m *Linker) ErrorsSince(count int) error {
 	return &multierror.Error{Errors: slices.Clone(errs.Errors[count:])}
 }
 
+// Close closes what the linker opened, the last first: an entry uprobe is detached before the return uprobe of its
+// function, attached before it (AddLink), so that no call is left with its arguments kept and no return to remove them
 func (m *Linker) Close() error {
 	var err error
 	m.closeOnce.Do(func() {
 		m.linkMutex.Lock()
 		closers := m.closers
 		m.linkMutex.Unlock()
-		for _, l := range closers {
+		for _, l := range slices.Backward(closers) {
 			if e := l.Close(); e != nil {
+				err = multierror.Append(err, e)
+			}
+		}
+		if m.uprobeGroup != nil {
+			if e := m.uprobeGroup.leave(); e != nil {
 				err = multierror.Append(err, e)
 			}
 		}
