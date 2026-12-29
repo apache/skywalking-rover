@@ -161,18 +161,18 @@ func (r *Runner) Run(_ context.Context, notify base.ProfilingRunningSuccessNotif
 		switchers[symbol] = objs.DoFinishTaskSwitch
 		err = linker.AddLinkOrError(link.Kprobe, switchers)
 		if err != nil {
-			log.Warnf("link to finish task swtich(%s) failure: %v", symbol, err)
+			log.Warnf("link to finish task switch(%s) failure: %v", symbol, err)
 			continue
 		}
 		linkedCount++
 	}
 
 	if linkedCount == 0 {
-		return fmt.Errorf("link to finish task swtich failure: no symbol linked")
+		return fmt.Errorf("link to finish task switch failure: no symbol linked")
 	}
 
 	if err := linker.HasError(); err != nil {
-		return fmt.Errorf("link to finish task swtich failure: %v", err)
+		return fmt.Errorf("link to finish task switch failure: %v", err)
 	}
 	r.kprobe = linker
 

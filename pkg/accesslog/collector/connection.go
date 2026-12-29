@@ -172,7 +172,7 @@ func (c *ConnectionPartitionContext) Consume(data interface{}) {
 		}
 		socketPair := c.BuildSocketFromConnectEvent(event)
 		if socketPair == nil {
-			connectionLogger.Debugf("cannot found the socket paire from connect event, connection ID: %d, randomID: %d",
+			connectionLogger.Debugf("cannot find the socket pair from connect event, connection ID: %d, randomID: %d",
 				event.ConID, event.RandomID)
 			return
 		}

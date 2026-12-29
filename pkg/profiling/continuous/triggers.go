@@ -115,7 +115,7 @@ func (m *Triggers) ReportProcesses(process api.ProcessInterface, profilingProces
 				return kv.GetValue(), nil
 			}
 		}
-		return "", fmt.Errorf("could not found the task ID from repoter")
+		return "", fmt.Errorf("could not find the task ID from reporter")
 	})
 	if err != nil {
 		return nil, err

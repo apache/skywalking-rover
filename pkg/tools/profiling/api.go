@@ -192,7 +192,7 @@ func (i *Info) ResolveFileAddress(addr uint64) (path string, fileAddr uint64, ok
 func (m *Module) contains(addr uint64) (uint64, bool) {
 	for _, r := range m.Ranges {
 		if addr >= r.StartAddr && addr < r.EndAddr {
-			log.Debugf("found module %s could hanlde address: %d", m.Name, addr)
+			log.Debugf("found module %s could handle address: %d", m.Name, addr)
 			if m.Type == ModuleTypeSo || m.Type == ModuleTypeVDSO {
 				offset := addr - r.StartAddr + r.FileOffset
 				offset += m.SoAddr - m.SoOffset

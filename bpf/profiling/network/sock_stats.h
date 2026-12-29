@@ -85,7 +85,7 @@ struct socket_connect_event_t {
     __u64 conid;
     // random value in one active connection
     // generate a unique ID through connection_id + random_id, which is convenient for histogram data storage.
-    // we need random_id becase socketfd would be multiplexed in the same pid,
+    // we need random_id because socketfd would be multiplexed in the same pid,
     // but the metrics data(histogram) is MAP data, which can only be read by user-space with interval, so it would cause data delay.
     __u64 random_id;
     // the duration of connect or connect, if unknown role then return 0

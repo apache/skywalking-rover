@@ -82,7 +82,7 @@ func (h *HTTP1Analyzer) analyzeRequestURI(buffer *networkBufferInBPF) (string, e
 	bufferData := string(buffer.Buffer[0:buffer.Size])
 	firstSpace := strings.Index(bufferData, " ")
 	if firstSpace <= 0 {
-		return "", fmt.Errorf("the reuquest buffer is not validate")
+		return "", fmt.Errorf("the request buffer is not valid")
 	}
 	if len(bufferData) <= firstSpace+1 {
 		return "", fmt.Errorf("current package data data is not enough")
@@ -101,7 +101,7 @@ func (h *HTTP1Analyzer) analyzeResponseStatus(buffer *networkBufferInBPF) (int, 
 	bufferData := string(buffer.Buffer[0:buffer.Size])
 	firstSpace := strings.Index(bufferData, " ")
 	if firstSpace <= 0 {
-		return 0, fmt.Errorf("the reuquest buffer is not validate")
+		return 0, fmt.Errorf("the request buffer is not valid")
 	}
 	if len(bufferData) <= firstSpace+1 {
 		return 0, fmt.Errorf("current package data data is not enough")

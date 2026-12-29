@@ -201,7 +201,7 @@ func (r *Register) nodeTLSRegisterProbes(v *version.Version, libSSLLinker *btf.U
 			}
 		}
 		if probeFunc == nil {
-			return fmt.Errorf("the version is not support to attach TLSWrap relate probes: %v, pid: %d", v, r.pid)
+			return fmt.Errorf("the version does not support attaching TLSWrap related probes: %v, pid: %d", v, r.pid)
 		}
 		file := r.linker.OpenUProbeExeFile(nodeModule.Path)
 		probeFunc(file, r, nodeModule, tlsWrap, tlsWrapRet)

@@ -178,7 +178,7 @@ func (a *ProtocolAnalyzer) processConnectionEvents(connection *connectionInfo) {
 	for {
 		// reset the status of reading
 		if !connection.buffer.PrepareForReading() {
-			log.Debugf("prepare finsihed: reduce data event size: %d", connection.buffer.DataLength())
+			log.Debugf("prepare finished: reduce data event size: %d", connection.buffer.DataLength())
 			return
 		}
 
@@ -192,7 +192,7 @@ func (a *ProtocolAnalyzer) processConnectionEvents(connection *connectionInfo) {
 		}
 
 		if finishReading {
-			log.Debugf("reading finsihed: reduce data event size: %d", connection.buffer.DataLength())
+			log.Debugf("reading finished: reduce data event size: %d", connection.buffer.DataLength())
 			break
 		}
 	}
