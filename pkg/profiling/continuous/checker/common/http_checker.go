@@ -130,7 +130,7 @@ func (n *HTTPBasedChecker) SyncPolicies(policies []*base.SyncPolicyWithProcesses
 		var err error
 		defer func() {
 			if err != nil {
-				log.Warnf("process the pid monitoring failure, pid: %d, is delete: %t, erro: %v", pid, isDelete, err)
+				log.Warnf("process the pid monitoring failure, pid: %d, is delete: %t, error: %v", pid, isDelete, err)
 			}
 		}()
 		if isDelete {

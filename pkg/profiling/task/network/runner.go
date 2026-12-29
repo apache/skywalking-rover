@@ -195,7 +195,7 @@ func (r *Runner) registerMetricsReport() {
 			select {
 			case <-timeTicker.C:
 				if err := r.flushData(); err != nil {
-					log.Errorf("flush network monitoing metrics failure: %v", err)
+					log.Errorf("flush network monitoring metrics failure: %v", err)
 				}
 			case <-r.ctx.Done():
 				timeTicker.Stop()

@@ -29,11 +29,11 @@ func (r *DwarfReader) processProducer(_ *dwarf.Data, entry *dwarf.Entry) error {
 
 	producer, ok := entry.Val(dwarf.AttrProducer).(string)
 	if !ok {
-		return fmt.Errorf("the producer field not exists")
+		return fmt.Errorf("the producer field does not exist")
 	}
 	language, ok := entry.Val(dwarf.AttrLanguage).(int64)
 	if !ok {
-		return fmt.Errorf("the language field not exists")
+		return fmt.Errorf("the language field does not exist")
 	}
 	r.producer = producer
 	r.language = int(language)

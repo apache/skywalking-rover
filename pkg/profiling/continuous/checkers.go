@@ -363,7 +363,7 @@ type QueryPolicyUpdateItem struct {
 
 func (p *QueryPolicyUpdateItem) Validate() error {
 	if p.Threshold == "" {
-		return fmt.Errorf("thrshold cannot be empty")
+		return fmt.Errorf("threshold cannot be empty")
 	}
 	if p.Period <= 0 {
 		return fmt.Errorf("period cannot smaller or equals zero")

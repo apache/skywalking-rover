@@ -87,7 +87,7 @@ func TestAdd(t *testing.T) {
 		tt.dataOp(windows)
 		actualValue := getAllValues(windows)
 		if !reflect.DeepEqual(tt.result, actualValue) {
-			t.Fatalf("test [%s] failure, expceted: %v, actual: %v", tt.name, tt.result, actualValue)
+			t.Fatalf("test [%s] failure, expected: %v, actual: %v", tt.name, tt.result, actualValue)
 		}
 	}
 }

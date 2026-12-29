@@ -129,7 +129,7 @@ func (r *Register) findModules(names ...string) (map[string]*profiling.Module, e
 		for _, modName := range names {
 			if strings.Contains(mod.Name, modName) {
 				if !path.Exists(mod.Path) {
-					return nil, fmt.Errorf("the module path not exists, path: %s", mod.Path)
+					return nil, fmt.Errorf("the module path does not exist, path: %s", mod.Path)
 				}
 				result[modName] = mod
 			}

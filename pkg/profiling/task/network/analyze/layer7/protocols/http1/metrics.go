@@ -257,7 +257,7 @@ func (h *Trace) appendHTTPEvent(attaches []*v3.SpanAttachedEvent, process api.Pr
 	tp string, message *reader.MessageOpt, defaultBodyEncoding string, maxSize int32) []*v3.SpanAttachedEvent {
 	content, err := message.TransformReadableContent(defaultBodyEncoding, int(maxSize))
 	if err != nil {
-		log.Warnf("transform http %s erorr: %v", tp, err)
+		log.Warnf("transform http %s error: %v", tp, err)
 		return attaches
 	}
 

@@ -27,7 +27,7 @@ go build demo.go
 mv demo ./demo-program
 
 # build the skywalking rover
-echo "builing skywalking rover"
+echo "building skywalking rover"
 make -C $ROVER_DIR container-generate build
 cp $ROVER_DIR/bin/skywalking-rover-latest-linux-amd64 ./skywalking-rover
 

@@ -230,7 +230,7 @@ func (r *Runner) Stop() error {
 			}
 		}
 
-		// wait for all profiling data been consume finished
+		// wait for all profiling data to be consumed
 		cancel, cancelFunc := context.WithCancel(context.Background())
 		r.runtimeLock.Lock()
 		r.flushDataNotify = cancelFunc

@@ -100,7 +100,7 @@ func (g *GolangRegisterLocator) GetLocation(typeClass TypeClass, typeSize, align
 			offset = &g.curFloatArgOffset
 		}
 	default:
-		return nil, fmt.Errorf("unsupport type classs for getting location, type class: %d", typeClass)
+		return nil, fmt.Errorf("unsupported type class for getting location, type class: %d", typeClass)
 	}
 
 	result := &ArgLocation{}

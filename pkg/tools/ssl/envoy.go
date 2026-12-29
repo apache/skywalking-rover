@@ -48,7 +48,7 @@ func (r *Register) Envoy(envoySymbolAddrMap *ebpf.Map, sslWrite, sslWriteRet, ss
 			}
 		}
 		if !readSymbol || !writeSymbol {
-			log.Debugf("found the envoy process, but the ssl read or write symbol not exists, so ignore. read: %t, write: %t",
+			log.Debugf("found the envoy process, but the ssl read or write symbol does not exist, so ignore. read: %t, write: %t",
 				readSymbol, writeSymbol)
 			return false, nil
 		}

@@ -269,7 +269,7 @@ func testRun(run *testRunStruct, t *testing.T) {
 	// wait shutdown
 	select {
 	case <-time.After(1 * time.Second):
-		t.Fatalf("the shutdown not triggerd")
+		t.Fatalf("the shutdown not triggered")
 	case err := <-shutdownChannel:
 		if err != nil {
 			t.Fatalf("the module running failure: %v", err)

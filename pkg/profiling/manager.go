@@ -42,7 +42,7 @@ type Manager struct {
 func NewManager(ctx context.Context, manager *module.Manager, conf *Config) (*Manager, error) {
 	checkDuration, err := time.ParseDuration(conf.CheckInterval)
 	if err != nil {
-		return nil, fmt.Errorf("parse profling check interval failure: %v", err)
+		return nil, fmt.Errorf("parse profiling check interval failure: %v", err)
 	}
 
 	flushDuration, err := time.ParseDuration(conf.FlushInterval)
